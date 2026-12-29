@@ -1,0 +1,41 @@
+{
+  "name": "Calora — كالورا لإدارة التغذية والسعرات",
+  "short_name": "Calora",
+  "description": "تطبيق حساب السعرات الحرارية وإدارة التغذية الذكي للمملكة العربية السعودية ودليل مطاعم جدة",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090B0E",
+  "theme_color": "#A3E635",
+  "orientation": "portrait-primary",
+  "dir": "rtl",
+  "lang": "ar-SA",
+  "categories": ["health", "fitness", "food", "lifestyle"],
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "وش آكل؟",
+      "short_name": "وش آكل",
+      "url": "/what-to-eat",
+      "description": "مولد الوجبات الذكي من مكوناتك"
+    },
+    {
+      "name": "مطاعم جدة",
+      "short_name": "المطاعم",
+      "url": "/restaurants",
+      "description": "دليل مطاعم جدة بالسعرات"
+    },
+    {
+      "name": "تسجيل وجبة",
+      "short_name": "إضافة وجبة",
+      "url": "/log",
+      "description": "إضافة وجبة سريعة أو بالكاميرا أو الصوت"
+    }
+  ]
+}

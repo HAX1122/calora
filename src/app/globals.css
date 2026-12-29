@@ -1,0 +1,98 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #080A0D;
+  --bg-card: #11141A;
+  --bg-surface: #171B23;
+  --bg-elevated: #1D222C;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --text-primary: #F8FAFC;
+  --text-secondary: #94A3B8;
+  --text-muted: #64748B;
+  --accent-lime: #A3E635;
+  --accent-lime-fg: #080A0D;
+  --macro-protein: #38BDF8;
+  --macro-carbs: #F59E0B;
+  --macro-fat: #FB7185;
+  --macro-fiber: #34D399;
+  --macro-water: #60A5FA;
+}
+
+html.light {
+  --bg-canvas: #F5F7FA;
+  --bg-card: #FFFFFF;
+  --bg-surface: #EEF1F6;
+  --bg-elevated: #E5E9F0;
+  --border-subtle: rgba(15, 23, 42, 0.08);
+  --border-strong: rgba(15, 23, 42, 0.15);
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --text-muted: #64748B;
+  --accent-lime: #65A30D;
+  --accent-lime-fg: #FFFFFF;
+  --macro-protein: #0284C7;
+  --macro-carbs: #D97706;
+  --macro-fat: #E11D48;
+  --macro-fiber: #059669;
+  --macro-water: #2563EB;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-ibm-arabic), system-ui, -apple-system, sans-serif;
+  overflow-x: hidden;
+  min-width: 320px;
+}
+
+.calora-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 1.25rem;
+}
+
+.calora-surface {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.9rem;
+}
+
+.calora-glass {
+  background-color: color-mix(in srgb, var(--bg-card) 82%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-color: var(--border-subtle);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 999px;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
