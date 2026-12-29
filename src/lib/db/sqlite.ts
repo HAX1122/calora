@@ -13,6 +13,8 @@ const globalForDb = globalThis as unknown as {
   __caloraDbPath?: string;
   __caloraLastBlobSyncAt?: number;
   __caloraLastBlobEtag?: string | null;
+  __caloraSyncPromise?: Promise<void> | null;
+  __caloraBlobsStatus?: string;
 };
 
 function hashSeedPassword(password: string): string {
@@ -22,12 +24,46 @@ function hashSeedPassword(password: string): string {
 }
 
 export function isNetlifyBlobEnvironment(): boolean {
-  return Boolean(
-    process.env.NETLIFY === "true" ||
-      process.env.NETLIFY_BLOBS_CONTEXT ||
-      process.env.CONTEXT === "production" ||
-      process.env.CONTEXT === "deploy-preview"
-  );
+  const g = globalThis as unknown as Record<string, unknown>;
+  return Boolean(g.netlifyBlobsContext || process.env.NETLIFY_BLOBS_CONTEXT);
+}
+
+export function getBlobsStatus(): string {
+  return globalForDb.__caloraBlobsStatus || (isNetlifyBlobEnvironment() ? "ready" : "local-sqlite");
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Blobs timeout after ${ms}ms`)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+async function openNetlifyBlobStore() {
+  const { getStore } = await import("@netlify/blobs");
+  const fastFetch: typeof fetch = (input, init) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    return fetch(input, {
+      ...init,
+      cache: "no-store",
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timer));
+  };
+  return getStore({
+    name: BLOB_STORE_NAME,
+    consistency: "strong",
+    fetch: fastFetch,
+  });
 }
 
 export function getDbPath(): string {
@@ -729,58 +765,78 @@ export function seedDatabase(db: DatabaseSync): void {
 }
 
 /**
- * Hydrates SQLite database from Netlify Blobs on cold starts or when updated by another serverless instance.
- * Ensures multi-user data (accounts, meals, water, weights, pantry) persists permanently on Netlify!
+ * Hydrates SQLite database from Netlify Blobs on cold starts using a single-flight lock
+ * and strict 3.5s timeout so API routes NEVER hang.
  */
 export async function ensureDbHydrated(): Promise<void> {
   if (!isNetlifyBlobEnvironment()) return;
 
   const now = Date.now();
-  // Avoid hammering Blobs on rapid back-to-back calls within the same 4-second window
-  if (globalForDb.__caloraDb && globalForDb.__caloraLastBlobSyncAt && now - globalForDb.__caloraLastBlobSyncAt < 4000) {
+  if (
+    globalForDb.__caloraDb &&
+    globalForDb.__caloraLastBlobSyncAt &&
+    now - globalForDb.__caloraLastBlobSyncAt < 6000
+  ) {
     return;
   }
 
-  try {
-    const { getStore } = await import("@netlify/blobs");
-    const store = getStore({ name: BLOB_STORE_NAME, consistency: "strong" });
-    const entry = await store.getWithMetadata(BLOB_DB_KEY, {
-      type: "arrayBuffer",
-      etag: globalForDb.__caloraLastBlobEtag || undefined,
-    });
-
-    globalForDb.__caloraLastBlobSyncAt = now;
-
-    if (entry && entry.data) {
-      const dbPath = getDbPath();
-      if (dbPath !== ":memory:") {
-        if (globalForDb.__caloraDb) {
-          try {
-            globalForDb.__caloraDb.close();
-          } catch {
-            // ignore
-          }
-          globalForDb.__caloraDb = undefined;
-        }
-        // Clean up any stale WAL/SHM before replacing snapshot
-        for (const ext of ["-wal", "-shm"]) {
-          try {
-            if (fs.existsSync(dbPath + ext)) fs.unlinkSync(dbPath + ext);
-          } catch {
-            // ignore
-          }
-        }
-        fs.writeFileSync(dbPath, Buffer.from(entry.data));
-        globalForDb.__caloraLastBlobEtag = entry.etag || null;
-      }
-    }
-  } catch {
-    // Gracefully continue with local /tmp DB if Blobs context unavailable
+  if (globalForDb.__caloraSyncPromise) {
+    return globalForDb.__caloraSyncPromise;
   }
+
+  globalForDb.__caloraSyncPromise = (async () => {
+    try {
+      const store = await openNetlifyBlobStore();
+      const entry = await withTimeout(
+        globalForDb.__caloraLastBlobEtag
+          ? store.getWithMetadata(BLOB_DB_KEY, {
+              type: "arrayBuffer",
+              etag: globalForDb.__caloraLastBlobEtag,
+            })
+          : store.getWithMetadata(BLOB_DB_KEY, { type: "arrayBuffer" }),
+        3500
+      );
+      globalForDb.__caloraLastBlobSyncAt = Date.now();
+
+      if (entry && entry.data instanceof ArrayBuffer && entry.data.byteLength > 0) {
+        const dbPath = getDbPath();
+        if (dbPath !== ":memory:") {
+          if (globalForDb.__caloraDb) {
+            try {
+              globalForDb.__caloraDb.close();
+            } catch {
+              // ignore
+            }
+            globalForDb.__caloraDb = undefined;
+          }
+          for (const ext of ["-wal", "-shm"]) {
+            try {
+              if (fs.existsSync(dbPath + ext)) fs.unlinkSync(dbPath + ext);
+            } catch {
+              // ignore
+            }
+          }
+          fs.writeFileSync(dbPath, Buffer.from(entry.data));
+          globalForDb.__caloraLastBlobEtag = entry.etag || null;
+          globalForDb.__caloraBlobsStatus = "hydrated-from-blobs";
+        }
+      } else {
+        globalForDb.__caloraBlobsStatus = entry ? "up-to-date" : "initial-seed";
+      }
+    } catch (err) {
+      globalForDb.__caloraLastBlobSyncAt = Date.now();
+      globalForDb.__caloraBlobsStatus = `fallback:${err instanceof Error ? err.message : "err"}`;
+    } finally {
+      globalForDb.__caloraSyncPromise = null;
+    }
+  })();
+
+  return globalForDb.__caloraSyncPromise;
 }
 
 /**
- * Flushes SQLite WAL and persists the database snapshot to Netlify Blobs immediately after writes.
+ * Flushes SQLite WAL and persists the database snapshot to Netlify Blobs immediately after writes
+ * with a strict 3.5s ceiling.
  */
 export async function persistDbSnapshot(): Promise<void> {
   if (!isNetlifyBlobEnvironment()) return;
@@ -795,13 +851,13 @@ export async function persistDbSnapshot(): Promise<void> {
       fileBuf.byteOffset,
       fileBuf.byteOffset + fileBuf.byteLength
     );
-    const { getStore } = await import("@netlify/blobs");
-    const store = getStore({ name: BLOB_STORE_NAME, consistency: "strong" });
-    const result = await store.set(BLOB_DB_KEY, arrayBuf);
+    const store = await openNetlifyBlobStore();
+    const result = await withTimeout(store.set(BLOB_DB_KEY, arrayBuf), 3500);
     globalForDb.__caloraLastBlobEtag = result.etag || null;
     globalForDb.__caloraLastBlobSyncAt = Date.now();
-  } catch {
-    // non-fatal fallback
+    globalForDb.__caloraBlobsStatus = "persisted-to-blobs";
+  } catch (err) {
+    globalForDb.__caloraBlobsStatus = `persist-fallback:${err instanceof Error ? err.message : "err"}`;
   }
 }
 
