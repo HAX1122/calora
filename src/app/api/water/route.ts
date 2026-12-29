@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getOrDefaultDemoUser } from "@/lib/auth/session";
-import { getDb } from "@/lib/db/sqlite";
+import { getDb, persistDbSnapshot } from "@/lib/db/sqlite";
 
 export async function POST(req: Request) {
   const user = await getOrDefaultDemoUser();
@@ -25,6 +25,7 @@ export async function POST(req: Request) {
     )
     .get(user.id, logDate) as { total_ml: number };
 
+  await persistDbSnapshot();
   return NextResponse.json({ ok: true, id, total_ml: row.total_ml });
 }
 
@@ -47,5 +48,6 @@ export async function DELETE(req: Request) {
       `SELECT COALESCE(SUM(amount_ml), 0) as total_ml FROM water_logs WHERE user_id = ? AND log_date = ?`
     )
     .get(user.id, date) as { total_ml: number };
+  await persistDbSnapshot();
   return NextResponse.json({ ok: true, total_ml: row.total_ml });
 }

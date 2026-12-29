@@ -15,6 +15,8 @@ import {
   Languages,
   Watch,
   Calculator,
+  Smartphone,
+  Share2,
 } from "lucide-react";
 import { useApp } from "@/components/providers/AppProvider";
 
@@ -117,6 +119,36 @@ export default function SettingsPage() {
             </Link>
           )}
         </div>
+      </div>
+
+      {/* PWA Install & Share with Friends Card */}
+      <div className="calora-card p-5 space-y-3 border-[var(--accent-lime)]/25">
+        <h2 className="text-sm font-bold flex items-center gap-2">
+          <Smartphone className="h-4 w-4 text-[var(--accent-lime)]" />
+          <span>{t("تثبيت كالورا كتطبيق على الجوال ومشاركته", "Install Calora App (PWA) & Share")}</span>
+        </h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs text-[var(--text-secondary)]">
+          <div className="calora-surface p-3 space-y-1">
+            <div className="font-bold text-[var(--text-primary)]">{t("آيفون (Safari):", "iPhone (Safari):")}</div>
+            <div>{t("اضغط زر المشاركة (Share) أسفل الشاشة ← اختر «إضافة إلى الشاشة الرئيسية».", "Tap Share icon → Add to Home Screen.")}</div>
+          </div>
+          <div className="calora-surface p-3 space-y-1">
+            <div className="font-bold text-[var(--text-primary)]">{t("أندرويد (Chrome):", "Android (Chrome):")}</div>
+            <div>{t("اضغط قائمة النقاط الثلاث ⋮ ← اختر «تثبيت التطبيق / Install App».", "Tap menu ⋮ → Install App.")}</div>
+          </div>
+        </div>
+        <button
+          onClick={() => {
+            if (typeof navigator !== "undefined" && navigator.clipboard) {
+              navigator.clipboard.writeText(window.location.origin);
+              setMsg(t("تم نسخ رابط التطبيق — أرسله للشباب الآن!", "App link copied — share it now!"));
+            }
+          }}
+          className="px-4 py-2 rounded-xl bg-[var(--accent-lime)] text-[var(--accent-lime-fg)] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+        >
+          <Share2 className="h-3.5 w-3.5" />
+          <span>{t("نسخ رابط كالورا للمشاركة", "Copy Calora Link to Share")}</span>
+        </button>
       </div>
 
       {/* Appearance, Language & Ramadan Mode */}

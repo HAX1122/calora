@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { clearSessionCookie, getCurrentUser, getOrDefaultDemoUser } from "@/lib/auth/session";
-import { getDb } from "@/lib/db/sqlite";
+import { getDb, persistDbSnapshot } from "@/lib/db/sqlite";
 
 export async function GET(req: Request) {
   const user = await getOrDefaultDemoUser();
@@ -58,6 +58,7 @@ export async function DELETE() {
 
   const db = getDb();
   db.prepare(`DELETE FROM users WHERE id = ?`).run(authed.id);
+  await persistDbSnapshot();
   await clearSessionCookie();
   return NextResponse.json({ ok: true, deleted: true });
 }

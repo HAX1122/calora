@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getOrDefaultDemoUser } from "@/lib/auth/session";
 import { getAllFoods, getUserProfileAndGoal } from "@/lib/db/queries";
-import { getDb } from "@/lib/db/sqlite";
+import { getDb, persistDbSnapshot } from "@/lib/db/sqlite";
 import { generateOptimizedMeals } from "@/lib/optimizer/meal-optimizer";
 
 const DAYS_AR = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
@@ -175,6 +175,7 @@ export async function POST(req: Request) {
       JSON.stringify(shoppingList)
     );
 
+    await persistDbSnapshot();
     return NextResponse.json({
       ok: true,
       plan: { id, span_type: spanType, start_date: startDate.toISOString().slice(0, 10), days, shopping_list: shoppingList },

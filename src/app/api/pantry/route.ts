@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getOrDefaultDemoUser } from "@/lib/auth/session";
-import { getDb } from "@/lib/db/sqlite";
+import { getDb, persistDbSnapshot } from "@/lib/db/sqlite";
 import { getAllFoods } from "@/lib/db/queries";
 
 export async function GET() {
@@ -84,6 +84,7 @@ export async function POST(req: Request) {
           }
         }
       }
+      await persistDbSnapshot();
       return NextResponse.json({ ok: true, added });
     }
 
@@ -101,6 +102,7 @@ export async function POST(req: Request) {
         body.quantity_label || "1 عبوة",
         body.estimated_cost_sar ?? null
       );
+      await persistDbSnapshot();
       return NextResponse.json({ ok: true, id });
     }
 
@@ -109,6 +111,7 @@ export async function POST(req: Request) {
       db.prepare(
         `UPDATE shopping_lists SET is_checked = CASE WHEN is_checked = 1 THEN 0 ELSE 1 END WHERE id = ? AND user_id = ?`
       ).run(body.id, user.id);
+      await persistDbSnapshot();
       return NextResponse.json({ ok: true });
     }
 
@@ -143,6 +146,7 @@ export async function POST(req: Request) {
         (matched?.price_sar_per_kg ? Math.round(((qtyG * matched.price_sar_per_kg) / 1000) * 10) / 10 : null)
     );
 
+    await persistDbSnapshot();
     return NextResponse.json({ ok: true, id });
   } catch (err) {
     return NextResponse.json(
@@ -160,6 +164,7 @@ export async function PATCH(req: Request) {
     `UPDATE pantry SET quantity_g = COALESCE(?, quantity_g), expiry_date = COALESCE(?, expiry_date), updated_at = datetime('now')
      WHERE id = ? AND user_id = ?`
   ).run(body.quantity_g ?? null, body.expiry_date ?? null, body.id, user.id);
+  await persistDbSnapshot();
   return NextResponse.json({ ok: true });
 }
 
@@ -175,5 +180,6 @@ export async function DELETE(req: Request) {
   } else {
     db.prepare(`DELETE FROM pantry WHERE id = ? AND user_id = ?`).run(id, user.id);
   }
+  await persistDbSnapshot();
   return NextResponse.json({ ok: true });
 }

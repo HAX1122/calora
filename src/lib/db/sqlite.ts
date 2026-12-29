@@ -5,9 +5,14 @@ import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { SEED_FOOD_SOURCES, SEED_FOODS, SEED_RESTAURANTS } from "./seed-data";
 
+const BLOB_STORE_NAME = "calora-db-prod";
+const BLOB_DB_KEY = "calora.sqlite";
+
 const globalForDb = globalThis as unknown as {
   __caloraDb?: DatabaseSync;
-  __caloraDbInitialized?: boolean;
+  __caloraDbPath?: string;
+  __caloraLastBlobSyncAt?: number;
+  __caloraLastBlobEtag?: string | null;
 };
 
 function hashSeedPassword(password: string): string {
@@ -16,7 +21,18 @@ function hashSeedPassword(password: string): string {
   return `scrypt:${salt}:${derived}`;
 }
 
+export function isNetlifyBlobEnvironment(): boolean {
+  return Boolean(
+    process.env.NETLIFY === "true" ||
+      process.env.NETLIFY_BLOBS_CONTEXT ||
+      process.env.CONTEXT === "production" ||
+      process.env.CONTEXT === "deploy-preview"
+  );
+}
+
 export function getDbPath(): string {
+  if (globalForDb.__caloraDbPath) return globalForDb.__caloraDbPath;
+
   const isServerless = Boolean(
     process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL
   );
@@ -30,9 +46,11 @@ export function getDbPath(): string {
         fs.mkdirSync(dir, { recursive: true });
       }
       fs.accessSync(dir, fs.constants.W_OK);
-      return path.join(dir, "calora.db");
+      const resolved = path.join(dir, "calora.db");
+      globalForDb.__caloraDbPath = resolved;
+      return resolved;
     } catch {
-      // Fallback to next writable directory (e.g. /tmp on read-only serverless hosts)
+      // Fallback to next writable directory
     }
   }
   return ":memory:";
@@ -463,14 +481,9 @@ function createSchema(db: DatabaseSync): void {
   `);
 }
 
-export function seedDatabase(db: DatabaseSync): void {
-  const existingSources = db.prepare("SELECT COUNT(*) as c FROM food_sources").get() as { c: number };
-  if (existingSources.c > 0) return;
-
+function seedCatalogIdempotent(db: DatabaseSync): void {
   const nowIso = new Date().toISOString();
-  const today = nowIso.slice(0, 10);
 
-  // 1. Seed Food Sources
   const insertSource = db.prepare(
     `INSERT OR IGNORE INTO food_sources (id, code, name_ar, name_en, source_type, url, license_note, last_synced_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
@@ -479,7 +492,6 @@ export function seedDatabase(db: DatabaseSync): void {
     insertSource.run(s.id, s.code, s.name_ar, s.name_en, s.source_type, s.url, s.license_note, nowIso);
   }
 
-  // 2. Seed Verified Foods & Food Portions
   const insertFood = db.prepare(
     `INSERT OR IGNORE INTO foods (
       id, external_id, barcode, source_id, name_ar, name_en, brand_ar, brand_en, category, image_url,
@@ -496,7 +508,7 @@ export function seedDatabase(db: DatabaseSync): void {
   );
 
   for (const f of SEED_FOODS) {
-    insertFood.run(
+    const res = insertFood.run(
       f.id, f.external_id, f.barcode, f.source_id, f.name_ar, f.name_en, f.brand_ar, f.brand_en, f.category, f.image_url,
       f.basis_unit, f.cooking_state, f.has_bone ? 1 : 0, f.edible_yield_ratio, f.cook_yield_factor, f.drained_yield_ratio, f.oil_absorption_ratio,
       f.calories_per_100, f.protein_per_100, f.fat_per_100, f.saturated_fat_per_100, f.carbs_per_100, f.sugars_per_100, f.fiber_per_100,
@@ -504,12 +516,13 @@ export function seedDatabase(db: DatabaseSync): void {
       f.default_serving_g, f.default_serving_label_ar, f.default_serving_label_en, JSON.stringify(f.allergens), f.price_sar_per_kg, f.satiety_index,
       f.reliability_status, f.source_reference, nowIso
     );
-    for (const p of f.portions) {
-      insertPortion.run(crypto.randomUUID(), f.id, p.unit_code, p.label_ar, p.label_en, p.gram_weight);
+    if (res.changes > 0) {
+      for (const p of f.portions) {
+        insertPortion.run(crypto.randomUUID(), f.id, p.unit_code, p.label_ar, p.label_en, p.gram_weight);
+      }
     }
   }
 
-  // 3. Seed Jeddah Restaurants, Branches, Menu Items, and Options
   const insertRest = db.prepare(
     `INSERT OR IGNORE INTO restaurants (
       id, slug, name_ar, name_en, category, logo_url, cover_image_url, description_ar, description_en,
@@ -543,12 +556,12 @@ export function seedDatabase(db: DatabaseSync): void {
       insertBranch.run(b.id, r.id, b.name_ar, b.name_en, b.district_ar, b.district_en, b.address_ar, b.address_en, b.lat, b.lng, b.phone, b.opening_hours);
     }
     for (const m of r.menu_items) {
-      insertMenuItem.run(
+      const mRes = insertMenuItem.run(
         m.id, r.id, m.category_ar, m.category_en, m.name_ar, m.name_en, m.description_ar, m.description_en, m.image_url,
         m.price_sar, m.serving_size_g, m.piece_count, m.calories, m.protein_g, m.carbs_g, m.fat_g, m.saturated_fat_g, m.fiber_g, m.sugars_g, m.sodium_mg,
         m.satiety_score, JSON.stringify(m.allergens), m.data_source, m.reliability_status, nowIso
       );
-      if (m.options) {
+      if (mRes.changes > 0 && m.options) {
         for (const o of m.options) {
           insertMenuOption.run(
             crypto.randomUUID(), m.id, o.option_group, o.name_ar, o.name_en,
@@ -558,8 +571,16 @@ export function seedDatabase(db: DatabaseSync): void {
       }
     }
   }
+}
 
-  // 4. Seed Admin & Default Active User (for instant live interaction; users can register their own accounts freely)
+export function seedDatabase(db: DatabaseSync): void {
+  // Always ensure catalog additions (new foods/restaurants) are merged idempotently
+  seedCatalogIdempotent(db);
+
+  const existingUsers = db.prepare("SELECT COUNT(*) as c FROM users").get() as { c: number };
+  if (existingUsers.c > 0) return;
+
+  const today = new Date().toISOString().slice(0, 10);
   const adminEmail = process.env.CALORA_ADMIN_EMAIL || "admin@calora.sa";
   const adminPass = process.env.CALORA_ADMIN_PASSWORD || "CaloraAdmin#2026";
   const adminId = "user-admin-calora";
@@ -585,7 +606,7 @@ export function seedDatabase(db: DatabaseSync): void {
       id, user_id, full_name, age, sex, height_cm, current_weight_kg, target_weight_kg,
       activity_level, workout_days_per_week, goal_type, favorite_foods, disliked_foods, allergies,
       diet_preference, daily_budget_sar, meals_per_day, city, onboarding_completed
-    ) VALUES (?, ?, 'فيصل الحربي', 27, 'male', 177, 81.5, 75.0, 'moderate', 4, 'fat_loss', ?, ?, ?, 'high_protein', 70, 4, 'Jeddah', 1)`
+    ) VALUES (?, ?, 'حساب تجريبي (جدة)', 27, 'male', 177, 81.5, 75.0, 'moderate', 4, 'fat_loss', ?, ?, ?, 'high_protein', 70, 4, 'Jeddah', 1)`
   ).run(
     crypto.randomUUID(),
     demoId,
@@ -594,8 +615,6 @@ export function seedDatabase(db: DatabaseSync): void {
     JSON.stringify([])
   );
 
-  // Mifflin-St Jeor for 27yo male, 81.5kg, 177cm -> BMR = 10*81.5 + 6.25*177 - 5*27 + 5 = 815 + 1106.25 - 135 + 5 = 1791.25
-  // Moderate activity (1.55) -> TDEE = 2776 kcal; fat_loss (-500 kcal) -> Target = 2276 kcal (2280)
   db.prepare(
     `INSERT OR IGNORE INTO nutrition_goals (
       id, user_id, bmr, tdee, bmi, calories_target, protein_g, carbs_g, fat_g, fiber_g, water_ml, steps_target,
@@ -609,7 +628,6 @@ export function seedDatabase(db: DatabaseSync): void {
     JSON.stringify(["عجز معتدل وآمن (~500 سعرة/يوم، خسارة متوقعة ~0.45 كجم أسبوعياً)."])
   );
 
-  // Seed Pantry items for demo user («ثلاجتي») with near-expiry prioritization
   const plus2Days = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
   const plus5Days = new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10);
   const plus30Days = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
@@ -631,29 +649,18 @@ export function seedDatabase(db: DatabaseSync): void {
     insertPantry.run(crypto.randomUUID(), demoId, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
   }
 
-  // Seed Today's Daily Log + Verified Meals (Breakfast & Lunch) so user sees ~500-900 kcal remaining ready for "وش آكل؟"
   const todayLogId = "log-demo-today";
   db.prepare(
     `INSERT OR IGNORE INTO daily_logs (id, user_id, log_date, steps, sleep_hours, is_training_day)
      VALUES (?, ?, ?, 6450, 7.5, 1)`
   ).run(todayLogId, demoId, today);
 
-  // Breakfast: 3 eggs (150g = 232.5 kcal) + 2 slices L'usine toast (56g = 141.1 kcal) + 240ml low-fat milk (105.6 kcal) = 479.2 kcal
   const mealBId = "meal-demo-breakfast";
   db.prepare(
     `INSERT OR IGNORE INTO meals (id, daily_log_id, user_id, meal_slot, title_ar, title_en, source_type, cost_sar, total_calories, total_protein_g, total_carbs_g, total_fat_g, total_fiber_g, total_sugars_g, total_sodium_mg, reliability_status)
      VALUES (?, ?, ?, 'breakfast', 'فطور متوازن: بيض مسلوق وتوست بر وحليب', 'Balanced Breakfast', 'manual', 9.5, 479.2, 32.3, 38.4, 20.2, 3.4, 16.0, 526.8, 'official_verified')`
   ).run(mealBId, todayLogId, demoId);
 
-  const insertIng = db.prepare(
-    `INSERT OR IGNORE INTO meal_ingredients (id, meal_id, food_id, name_ar, name_en, quantity, unit_code, grams_calculated, cooking_state, calories, protein_g, carbs_g, fat_g, fiber_g, sugars_g, sodium_mg, reliability_status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  );
-  insertIng.run(crypto.randomUUID(), mealBId, "food-egg-boiled", "بيض مسلوق كامل", "Boiled Eggs", 3, "piece", 150, "boiled", 232.5, 18.9, 1.7, 15.9, 0, 1.7, 186, "official_verified");
-  insertIng.run(crypto.randomUUID(), mealBId, "food-toast-wholewheat", "خبز توست بر (لوزين)", "Whole Wheat Toast", 2, "slice", 56, "as_sold", 141.1, 5.5, 24.9, 1.9, 3.4, 2.5, 235.2, "official_verified");
-  insertIng.run(crypto.randomUUID(), mealBId, "food-milk-lowfat", "حليب طازج قليل الدسم (المراعي)", "Low-Fat Milk", 1, "cup", 240, "as_sold", 105.6, 7.9, 11.8, 2.4, 0, 11.8, 105.6, "official_verified");
-
-  // Lunch: Boga Grilled Chicken Bowl (485 kcal) + Snack Nada Protein Milk (211 kcal) + Grilled Chicken & Rice snack -> Leaves ~610 kcal for dinner!
   const mealLId = "meal-demo-lunch";
   db.prepare(
     `INSERT OR IGNORE INTO meals (id, daily_log_id, user_id, meal_slot, title_ar, title_en, source_type, restaurant_id, menu_item_id, cost_sar, total_calories, total_protein_g, total_carbs_g, total_fat_g, total_fiber_g, total_sugars_g, total_sodium_mg, reliability_status)
@@ -665,10 +672,7 @@ export function seedDatabase(db: DatabaseSync): void {
     `INSERT OR IGNORE INTO meals (id, daily_log_id, user_id, meal_slot, title_ar, title_en, source_type, cost_sar, total_calories, total_protein_g, total_carbs_g, total_fat_g, total_fiber_g, total_sugars_g, total_sodium_mg, reliability_status)
      VALUES (?, ?, ?, 'snack', 'سناك بعد التمرين: حليب بروتين ندى + 3 تمرات سكري', 'Post-Workout Snack', 'manual', 9, 295.8, 27.6, 40.1, 4.0, 2.4, 33.4, 192.6, 'official_verified')`
   ).run(mealSId, todayLogId, demoId);
-  insertIng.run(crypto.randomUUID(), mealSId, "food-nada-protein-milk", "حليب بروتين ندى", "Nada Protein Milk", 1, "serving", 320, "as_sold", 211.2, 26.9, 17.6, 3.8, 0, 14.4, 192, "official_verified");
-  insertIng.run(crypto.randomUUID(), mealSId, "food-dates-sukkari", "تمر سكري", "Sukkari Dates", 3, "piece", 30, "as_sold", 84.6, 0.7, 22.5, 0.1, 2.4, 19.0, 0.6, "official_verified");
 
-  // Seed Water & Activity for today
   db.prepare(`INSERT INTO water_logs (id, user_id, log_date, amount_ml) VALUES (?, ?, ?, 500)`).run(crypto.randomUUID(), demoId, today);
   db.prepare(`INSERT INTO water_logs (id, user_id, log_date, amount_ml) VALUES (?, ?, ?, 750)`).run(crypto.randomUUID(), demoId, today);
   db.prepare(`INSERT INTO water_logs (id, user_id, log_date, amount_ml) VALUES (?, ?, ?, 500)`).run(crypto.randomUUID(), demoId, today);
@@ -677,7 +681,6 @@ export function seedDatabase(db: DatabaseSync): void {
      VALUES (?, ?, ?, 'تمرين مقاومة + مشي على كورنيش جدة', 'Resistance Training + Corniche Walk', 55, 340, 3200, 'manual')`
   ).run(crypto.randomUUID(), demoId, today);
 
-  // Seed 14-day Weight history & 6 previous days logs so Analytics charts show real trends
   const weights = [83.2, 83.0, 82.8, 82.9, 82.5, 82.3, 82.4, 82.1, 81.9, 82.0, 81.8, 81.7, 81.6, 81.5];
   const insertWeight = db.prepare(
     `INSERT INTO weight_logs (id, user_id, log_date, weight_kg, waist_cm) VALUES (?, ?, ?, ?, ?)`
@@ -702,10 +705,7 @@ export function seedDatabase(db: DatabaseSync): void {
     ).run(crypto.randomUUID(), logId, demoId, 46 + daysAgo * 2, calDay, proDay, 225, 68);
   }
 
-  // Seed default App Settings (editable in Admin Dashboard)
-  db.prepare(
-    `INSERT OR IGNORE INTO app_settings (key, value_json) VALUES ('branding', ?)`
-  ).run(
+  db.prepare(`INSERT OR IGNORE INTO app_settings (key, value_json) VALUES ('branding', ?)`).run(
     JSON.stringify({
       appNameAr: "كالورا",
       appNameEn: "Calora",
@@ -715,7 +715,6 @@ export function seedDatabase(db: DatabaseSync): void {
     })
   );
 
-  // Seed an initial Admin Log entry
   db.prepare(
     `INSERT INTO admin_logs (id, admin_user_id, action, target_table, details_json, severity)
      VALUES (?, ?, 'system_bootstrap', 'foods', ?, 'info')`
@@ -725,9 +724,85 @@ export function seedDatabase(db: DatabaseSync): void {
     JSON.stringify({
       seeded_foods: SEED_FOODS.length,
       seeded_restaurants: SEED_RESTAURANTS.length,
-      sources: SEED_FOOD_SOURCES.map((s) => s.code),
     })
   );
+}
+
+/**
+ * Hydrates SQLite database from Netlify Blobs on cold starts or when updated by another serverless instance.
+ * Ensures multi-user data (accounts, meals, water, weights, pantry) persists permanently on Netlify!
+ */
+export async function ensureDbHydrated(): Promise<void> {
+  if (!isNetlifyBlobEnvironment()) return;
+
+  const now = Date.now();
+  // Avoid hammering Blobs on rapid back-to-back calls within the same 4-second window
+  if (globalForDb.__caloraDb && globalForDb.__caloraLastBlobSyncAt && now - globalForDb.__caloraLastBlobSyncAt < 4000) {
+    return;
+  }
+
+  try {
+    const { getStore } = await import("@netlify/blobs");
+    const store = getStore({ name: BLOB_STORE_NAME, consistency: "strong" });
+    const entry = await store.getWithMetadata(BLOB_DB_KEY, {
+      type: "arrayBuffer",
+      etag: globalForDb.__caloraLastBlobEtag || undefined,
+    });
+
+    globalForDb.__caloraLastBlobSyncAt = now;
+
+    if (entry && entry.data) {
+      const dbPath = getDbPath();
+      if (dbPath !== ":memory:") {
+        if (globalForDb.__caloraDb) {
+          try {
+            globalForDb.__caloraDb.close();
+          } catch {
+            // ignore
+          }
+          globalForDb.__caloraDb = undefined;
+        }
+        // Clean up any stale WAL/SHM before replacing snapshot
+        for (const ext of ["-wal", "-shm"]) {
+          try {
+            if (fs.existsSync(dbPath + ext)) fs.unlinkSync(dbPath + ext);
+          } catch {
+            // ignore
+          }
+        }
+        fs.writeFileSync(dbPath, Buffer.from(entry.data));
+        globalForDb.__caloraLastBlobEtag = entry.etag || null;
+      }
+    }
+  } catch {
+    // Gracefully continue with local /tmp DB if Blobs context unavailable
+  }
+}
+
+/**
+ * Flushes SQLite WAL and persists the database snapshot to Netlify Blobs immediately after writes.
+ */
+export async function persistDbSnapshot(): Promise<void> {
+  if (!isNetlifyBlobEnvironment()) return;
+  const db = globalForDb.__caloraDb;
+  const dbPath = getDbPath();
+  if (!db || dbPath === ":memory:") return;
+
+  try {
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+    const fileBuf = fs.readFileSync(dbPath);
+    const arrayBuf = fileBuf.buffer.slice(
+      fileBuf.byteOffset,
+      fileBuf.byteOffset + fileBuf.byteLength
+    );
+    const { getStore } = await import("@netlify/blobs");
+    const store = getStore({ name: BLOB_STORE_NAME, consistency: "strong" });
+    const result = await store.set(BLOB_DB_KEY, arrayBuf);
+    globalForDb.__caloraLastBlobEtag = result.etag || null;
+    globalForDb.__caloraLastBlobSyncAt = Date.now();
+  } catch {
+    // non-fatal fallback
+  }
 }
 
 export function getDb(): DatabaseSync {
@@ -736,7 +811,6 @@ export function getDb(): DatabaseSync {
     createSchema(db);
     seedDatabase(db);
     globalForDb.__caloraDb = db;
-    globalForDb.__caloraDbInitialized = true;
   }
   return globalForDb.__caloraDb;
 }

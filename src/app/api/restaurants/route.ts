@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getDailyDashboardData, getJeddahRestaurants } from "@/lib/db/queries";
 import { getOrDefaultDemoUser } from "@/lib/auth/session";
-import { getDb } from "@/lib/db/sqlite";
+import { getDb, persistDbSnapshot } from "@/lib/db/sqlite";
 import type { MenuItem } from "@/types/calora";
 
 export async function GET(req: Request) {
@@ -115,6 +115,7 @@ export async function POST(req: Request) {
       })
     );
 
+    await persistDbSnapshot();
     return NextResponse.json({
       ok: true,
       id,

@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getDb } from "@/lib/db/sqlite";
+import { getDb, persistDbSnapshot } from "@/lib/db/sqlite";
 import { searchJeddahGooglePlaces } from "@/lib/importers/external";
 
 async function requireAdmin() {
@@ -148,6 +148,7 @@ export async function POST(req: Request) {
       JSON.stringify({ filename: file.name, rows: rows.length })
     );
 
+    await persistDbSnapshot();
     return NextResponse.json({ ok: true, staged_id: correctionId, rows_count: rows.length, preview: rows.slice(0, 5) });
   }
 
@@ -163,6 +164,7 @@ export async function POST(req: Request) {
     db.prepare(
       `INSERT INTO admin_logs (id, admin_user_id, action, target_table, target_id, details_json) VALUES (?, ?, 'update_user_role', 'users', ?, ?)`
     ).run(crypto.randomUUID(), admin.id, body.user_id, JSON.stringify({ role: body.role }));
+    await persistDbSnapshot();
     return NextResponse.json({ ok: true });
   }
 
@@ -210,6 +212,7 @@ export async function POST(req: Request) {
     db.prepare(
       `INSERT INTO admin_logs (id, admin_user_id, action, target_table, target_id, details_json) VALUES (?, ?, 'create_restaurant', 'restaurants', ?, ?)`
     ).run(crypto.randomUUID(), admin.id, id, JSON.stringify({ name_ar: body.name_ar }));
+    await persistDbSnapshot();
     return NextResponse.json({ ok: true, id });
   }
 
@@ -233,6 +236,7 @@ export async function POST(req: Request) {
       body.data_source || "قائمة المطعم الرسمية",
       body.reliability_status || "official_verified"
     );
+    await persistDbSnapshot();
     return NextResponse.json({ ok: true, id });
   }
 
@@ -245,6 +249,7 @@ export async function POST(req: Request) {
     db.prepare(
       `INSERT INTO admin_logs (id, admin_user_id, action, target_table, target_id, details_json) VALUES (?, ?, 'review_correction', 'data_corrections', ?, ?)`
     ).run(crypto.randomUUID(), admin.id, body.id, JSON.stringify({ status }));
+    await persistDbSnapshot();
     return NextResponse.json({ ok: true, status });
   }
 
@@ -252,6 +257,7 @@ export async function POST(req: Request) {
     db.prepare(
       `INSERT OR REPLACE INTO app_settings (key, value_json, updated_at) VALUES ('branding', ?, datetime('now'))`
     ).run(JSON.stringify(body.branding));
+    await persistDbSnapshot();
     return NextResponse.json({ ok: true });
   }
 

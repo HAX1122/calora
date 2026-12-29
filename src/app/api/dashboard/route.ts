@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getOrDefaultDemoUser } from "@/lib/auth/session";
 import { ensureDailyLog, getDailyDashboardData } from "@/lib/db/queries";
-import { getDb } from "@/lib/db/sqlite";
+import { getDb, persistDbSnapshot } from "@/lib/db/sqlite";
 
 export async function GET(req: Request) {
   const user = await getOrDefaultDemoUser();
@@ -35,6 +35,7 @@ export async function PATCH(req: Request) {
       logId
     );
 
+    await persistDbSnapshot();
     const updated = getDailyDashboardData(user.id, date);
     return NextResponse.json({ ok: true, ...updated });
   } catch (err) {

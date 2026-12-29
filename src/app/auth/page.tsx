@@ -1,15 +1,18 @@
 "use client";
 
-import React, { useState } from "react";
-import { useRouter } from "next/navigation";
+import React, { useState, Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Lock, Mail, User, ArrowRight, ShieldCheck } from "lucide-react";
 import { useApp } from "@/components/providers/AppProvider";
 
-export default function AuthPage() {
+function AuthInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { refreshAuth, t } = useApp();
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<"login" | "register">(
+    searchParams.get("mode") === "register" ? "register" : "login"
+  );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
@@ -201,5 +204,13 @@ export default function AuthPage() {
         </Link>
       </div>
     </div>
+  );
+}
+
+export default function AuthPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-xs text-[var(--text-muted)]">...</div>}>
+      <AuthInner />
+    </Suspense>
   );
 }

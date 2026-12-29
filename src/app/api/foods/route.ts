@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getAllFoods } from "@/lib/db/queries";
-import { getDb } from "@/lib/db/sqlite";
+import { getDb, persistDbSnapshot } from "@/lib/db/sqlite";
 import {
   lookupOpenFoodFactsBarcode,
   searchUSDAFoods,
@@ -137,6 +137,7 @@ export async function POST(req: Request) {
       body.source_reference || "إدخال مستخدم / ملصق غذائي"
     );
 
+    await persistDbSnapshot();
     return NextResponse.json({ ok: true, id });
   } catch (err) {
     return NextResponse.json(

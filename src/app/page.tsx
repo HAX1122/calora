@@ -64,7 +64,7 @@ function addDays(dateStr: string, delta: number): string {
 }
 
 export default function DashboardPage() {
-  const { ramadanMode, t } = useApp();
+  const { authenticated, loading: authLoading, ramadanMode, t } = useApp();
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [data, setData] = useState<DashboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -237,6 +237,37 @@ export default function DashboardPage() {
       {toast && (
         <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-[var(--accent-lime)] text-[var(--accent-lime-fg)] text-xs font-semibold shadow-xl">
           {toast}
+        </div>
+      )}
+
+      {/* Personal Account Prompt Banner when browsing in shared demo mode */}
+      {!authLoading && !authenticated && (
+        <div className="rounded-2xl p-3.5 bg-gradient-to-l from-lime-500/15 via-[var(--bg-card)] to-sky-500/10 border border-[var(--accent-lime)]/30 flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="text-xs sm:text-sm font-bold text-[var(--text-primary)]">
+              {t("أنت تتصفح الوضع التجريبي — أنشئ حسابك الشخصي في 30 ثانية", "You're viewing Demo Mode — create your personal account in 30s")}
+            </div>
+            <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+              {t(
+                "كل مستخدم يحصل على سجل مستقل لوجباته وأهدافه ووزنه وثلاجته محفوظاً على السحابة.",
+                "Every user gets their own private cloud-synced meals, goals, weight, and fridge."
+              )}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Link
+              href="/auth?mode=register"
+              className="px-3.5 py-2 rounded-xl bg-[var(--accent-lime)] text-[var(--accent-lime-fg)] text-xs font-bold"
+            >
+              {t("إنشاء حسابي", "Create Account")}
+            </Link>
+            <Link
+              href="/auth"
+              className="px-3 py-2 rounded-xl calora-surface text-xs font-semibold"
+            >
+              {t("دخول", "Sign In")}
+            </Link>
+          </div>
         </div>
       )}
 

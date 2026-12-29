@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getOrDefaultDemoUser } from "@/lib/auth/session";
-import { getDb } from "@/lib/db/sqlite";
+import { getDb, persistDbSnapshot } from "@/lib/db/sqlite";
 import { ensureDailyLog, getAllFoods } from "@/lib/db/queries";
 import { aggregateCompositeMeal, calculateFoodNutrition } from "@/lib/nutrition/calculator";
 import type { CookingState, MealSlot, ReliabilityStatus, UnitCode } from "@/types/calora";
@@ -43,6 +43,7 @@ export async function POST(req: Request) {
         );
         copied++;
       }
+      await persistDbSnapshot();
       return NextResponse.json({ ok: true, copied });
     }
 
@@ -197,6 +198,7 @@ export async function POST(req: Request) {
         );
       }
 
+      await persistDbSnapshot();
       return NextResponse.json({ ok: true, id: mealId, totals: agg.totals, reliability: agg.reliability });
     }
 
@@ -228,6 +230,7 @@ export async function POST(req: Request) {
       body.reliability_status || "estimated"
     );
 
+    await persistDbSnapshot();
     return NextResponse.json({ ok: true, id: mealId });
   } catch (err) {
     return NextResponse.json(
@@ -246,5 +249,6 @@ export async function DELETE(req: Request) {
   }
   const db = getDb();
   db.prepare(`DELETE FROM meals WHERE id = ? AND user_id = ?`).run(id, user.id);
+  await persistDbSnapshot();
   return NextResponse.json({ ok: true });
 }

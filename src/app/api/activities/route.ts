@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getOrDefaultDemoUser } from "@/lib/auth/session";
-import { getDb } from "@/lib/db/sqlite";
+import { getDb, persistDbSnapshot } from "@/lib/db/sqlite";
 
 export async function POST(req: Request) {
   const user = await getOrDefaultDemoUser();
@@ -28,6 +28,7 @@ export async function POST(req: Request) {
     body.source || "manual"
   );
 
+  await persistDbSnapshot();
   return NextResponse.json({ ok: true, id });
 }
 
@@ -38,5 +39,6 @@ export async function DELETE(req: Request) {
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
   const db = getDb();
   db.prepare(`DELETE FROM activity_logs WHERE id = ? AND user_id = ?`).run(id, user.id);
+  await persistDbSnapshot();
   return NextResponse.json({ ok: true });
 }

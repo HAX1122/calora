@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getOrDefaultDemoUser } from "@/lib/auth/session";
-import { getDb } from "@/lib/db/sqlite";
+import { getDb, persistDbSnapshot } from "@/lib/db/sqlite";
 import { getUserProfileAndGoal } from "@/lib/db/queries";
 import { calculateNutritionGoals } from "@/lib/nutrition/goals";
 
@@ -182,6 +182,7 @@ export async function PUT(req: Request) {
       );
     }
 
+    await persistDbSnapshot();
     const refreshed = getUserProfileAndGoal(user.id);
     return NextResponse.json({ ok: true, ...refreshed });
   } catch (err) {

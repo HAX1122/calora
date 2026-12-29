@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getDb } from "@/lib/db/sqlite";
+import { ensureDbHydrated, getDb } from "@/lib/db/sqlite";
 import { setSessionCookie, verifyPassword } from "@/lib/auth/session";
 
 const loginSchema = z.object({
@@ -12,6 +12,7 @@ export async function POST(req: Request) {
   try {
     const body = await req.json();
     const { email, password } = loginSchema.parse(body);
+    await ensureDbHydrated();
     const db = getDb();
 
     const user = db

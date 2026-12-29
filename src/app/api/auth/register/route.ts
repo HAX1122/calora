@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getDb } from "@/lib/db/sqlite";
+import { ensureDbHydrated, getDb, persistDbSnapshot } from "@/lib/db/sqlite";
 import { hashPassword, setSessionCookie } from "@/lib/auth/session";
 import { calculateNutritionGoals } from "@/lib/nutrition/goals";
 
@@ -38,6 +38,7 @@ export async function POST(req: Request) {
   try {
     const body = await req.json();
     const data = registerSchema.parse(body);
+    await ensureDbHydrated();
     const db = getDb();
 
     const exists = db
@@ -127,6 +128,7 @@ export async function POST(req: Request) {
       `INSERT INTO weight_logs (id, user_id, log_date, weight_kg) VALUES (?, ?, ?, ?)`
     ).run(crypto.randomUUID(), userId, new Date().toISOString().slice(0, 10), data.current_weight_kg);
 
+    await persistDbSnapshot();
     await setSessionCookie(userId, "user");
 
     return NextResponse.json({

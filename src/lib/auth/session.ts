@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import type { UserSession } from "@/types/calora";
-import { getDb } from "@/lib/db/sqlite";
+import { ensureDbHydrated, getDb } from "@/lib/db/sqlite";
 
 const COOKIE_NAME = "calora_session";
 
@@ -56,6 +56,7 @@ export async function clearSessionCookie(): Promise<void> {
 
 export async function getCurrentUser(): Promise<UserSession | null> {
   try {
+    await ensureDbHydrated();
     const store = await cookies();
     const token = store.get(COOKIE_NAME)?.value;
     if (!token) return null;
